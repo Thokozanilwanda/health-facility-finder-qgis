@@ -222,7 +222,7 @@ class HealthFacilityFindeR:
             table.setHorizontalHeaderLabels([
                 "Name",
                 "Type",
-                "Distance (m)"
+                "distance(km)"
             ])
 
             table.setSelectionBehavior(
@@ -462,7 +462,9 @@ class HealthFacilityFindeR:
             p.y()
         )
 
-        self.canvas.setMapTool(self.tool)
+        if self.canvas.mapTool() != self.tool:
+
+            self.canvas.setMapTool(self.tool)
 
 
     def find_clicked_facility(self, point):
@@ -527,6 +529,8 @@ class HealthFacilityFindeR:
 
     def search(self, lng, lat):
 
+        self.force_new_origin = False
+
         self.cancel_route()
 
         for key in (
@@ -546,6 +550,8 @@ class HealthFacilityFindeR:
         self.rows = []
 
         table = self.dlg.tblResults
+
+        table.clearSelection()
 
         table.setRowCount(0)
 
@@ -661,7 +667,7 @@ class HealthFacilityFindeR:
                 i,
                 2,
                 QTableWidgetItem(
-                    str(round(dist))
+                    f"{float(dist) / 1000:.2f}"
                 )
             )
 
@@ -706,9 +712,11 @@ class HealthFacilityFindeR:
 
             self.iface.messageBar().pushInfo(
                 "Health Facility Finder",
-                "Click a facility on the map or "
-                "in the results table to view its route."
+                "Click a facility to display its route "
+                "or click an empty location to search again."
             )
+
+        self.canvas.refresh()
 
 
     def remove_output(self, key):
@@ -1010,7 +1018,9 @@ class HealthFacilityFindeR:
 
         self.iface.messageBar().pushInfo(
             "Health Facility Finder",
-            "Calculating route to " + name
+            f"Calculating route to {name} | "
+            f"Straight-line distance: "
+            f"{float(dist) / 1000:.2f} km"
         )
 
         self.route_timer.start(1000)
