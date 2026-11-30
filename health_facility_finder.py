@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 import os
 import json
 import psycopg2
@@ -22,7 +20,10 @@ from qgis.PyQt.QtWidgets import (
     QAction,
     QLabel,
     QTableWidgetItem,
-    QAbstractItemView
+    QAbstractItemView,
+    QBoxLayout,
+    QGridLayout,
+    QFormLayout
 )
 
 from qgis.PyQt.QtNetwork import (
@@ -51,22 +52,14 @@ from qgis.core import (
 from .health_facility_finder_dialog import HealthFacilityFindeRDialog
 
 
-# =============================================
-# DATABASE CONNECTION
-# =============================================
-
 DB = dict(
     dbname="health_gis",
     user="postgres",
-    password="1234567890",
+    password=os.environ.get("HEALTH_GIS_PASSWORD", ""),
     host="localhost",
     port="5432"
 )
 
-
-# =============================================
-# MAIN PLUGIN CLASS
-# =============================================
 
 class HealthFacilityFindeR:
 
@@ -87,48 +80,45 @@ class HealthFacilityFindeR:
         self.pending_route = None
         self.previous_tool = None
 
+        self.force_new_origin = False
+
         self.dlg = None
+        self.count_label = None
 
         locale = QgsSettings().value(
-            'locale/userLocale',
+            "locale/userLocale",
             QLocale().name()
         )[0:2]
 
         locale_path = os.path.join(
             self.plugin_dir,
-            'i18n',
-            '{}.qm'.format(locale)
+            "i18n",
+            "{}.qm".format(locale)
         )
 
         if os.path.exists(locale_path):
+
             self.translator = QTranslator()
             self.translator.load(locale_path)
+
             QCoreApplication.installTranslator(
                 self.translator
             )
 
 
-    # =========================================
-    # TRANSLATION
-    # =========================================
-
     def tr(self, message):
 
         return QCoreApplication.translate(
-            'HealthFacilityFindeR',
+            "HealthFacilityFindeR",
             message
         )
 
-
-    # =========================================
-    # PLUGIN TOOLBAR AND MENU
-    # =========================================
 
     def initGui(self):
 
         icon_path = os.path.join(
             self.plugin_dir,
-            'icon.png'
+            "icon.png"
         )
 
         action = QAction(
@@ -149,10 +139,6 @@ class HealthFacilityFindeR:
         self.actions.append(action)
 
 
-    # =========================================
-    # UNLOAD PLUGIN
-    # =========================================
-
     def unload(self):
 
         if self.dlg is not None:
@@ -160,9 +146,24 @@ class HealthFacilityFindeR:
             self.cancel_route()
 
             if self.canvas.mapTool() == self.tool:
-                self.canvas.unsetMapTool(self.tool)
+
+                if (
+                    self.previous_tool is not None
+                    and self.previous_tool != self.tool
+                ):
+
+                    self.canvas.setMapTool(
+                        self.previous_tool
+                    )
+
+                else:
+
+                    self.canvas.unsetMapTool(
+                        self.tool
+                    )
 
             for key in list(self.layer_ids):
+
                 self.remove_output(key)
 
             self.dlg.close()
@@ -177,21 +178,16 @@ class HealthFacilityFindeR:
 
             self.iface.removeToolBarIcon(action)
 
-        if hasattr(self, 'translator'):
+        if hasattr(self, "translator"):
+
             QCoreApplication.removeTranslator(
                 self.translator
             )
 
 
-    # =========================================
-    # OPEN PLUGIN DIALOG
-    # =========================================
-
     def run(self):
 
         if self.first_start:
-
-            self.first_start = False
 
             self.dlg = HealthFacilityFindeRDialog()
 
@@ -211,7 +207,6 @@ class HealthFacilityFindeR:
                 self.start_pick
             )
 
-            # Routing timer
             self.route_timer = QTimer(self.dlg)
 
             self.route_timer.setSingleShot(True)
@@ -220,7 +215,6 @@ class HealthFacilityFindeR:
                 self.request_route
             )
 
-            # Configure results table
             table = self.dlg.tblResults
 
             table.setColumnCount(3)
@@ -245,59 +239,130 @@ class HealthFacilityFindeR:
 
             table.setSortingEnabled(False)
 
-            # Make facility rows clickable
             table.cellClicked.connect(
                 self.on_facility_clicked
             )
 
-            # Replace results input with a label
             self.setup_results_count()
+
+            self.first_start = False
 
         self.dlg.show()
         self.dlg.raise_()
 
+        if (
+            self.origin is not None
+            and self.canvas.mapTool() != self.tool
+        ):
+
+            self.previous_tool = self.canvas.mapTool()
+
+            self.force_new_origin = False
+
+            self.canvas.setMapTool(self.tool)
+
 
     def setup_results_count(self):
-        from qgis.PyQt.QtWidgets import QLabel, QBoxLayout
 
         self.count_label = self.dlg.findChild(
-            QLabel, "lblResultsCount"
+            QLabel,
+            "lblResultsCount"
         )
 
-        old_spin = getattr(self.dlg, "spinN", None)
+        old_spin = getattr(
+            self.dlg,
+            "spinN",
+            None
+        )
 
         if old_spin is not None:
+
             old_spin.hide()
 
         for label in self.dlg.findChildren(QLabel):
-            if label.text().strip().lower().rstrip(":") == "number of results":
+
+            label_text = (
+                label.text()
+                .strip()
+                .lower()
+                .rstrip(":")
+            )
+
+            if (
+                label != self.count_label
+                and label_text in (
+                    "number of results",
+                    "facilities found"
+                )
+            ):
+
                 label.hide()
 
         if self.count_label is None:
+
             table = self.dlg.tblResults
+
             parent = table.parentWidget()
 
-            self.count_label = QLabel("Facilities found: 0", parent)
-            self.count_label.setObjectName("lblResultsCount")
+            self.count_label = QLabel(
+                "Facilities found: 0",
+                parent
+            )
+
+            self.count_label.setObjectName(
+                "lblResultsCount"
+            )
 
             layout = parent.layout()
 
             if isinstance(layout, QBoxLayout):
+
                 index = layout.indexOf(table)
 
                 if index >= 0:
-                    layout.insertWidget(index, self.count_label)
+
+                    layout.insertWidget(
+                        index,
+                        self.count_label
+                    )
+
                 else:
-                    layout.addWidget(self.count_label)
+
+                    layout.addWidget(
+                        self.count_label
+                    )
+
+            elif isinstance(layout, QGridLayout):
+
+                layout.addWidget(
+                    self.count_label,
+                    layout.rowCount(),
+                    0,
+                    1,
+                    max(1, layout.columnCount())
+                )
+
+            elif isinstance(layout, QFormLayout):
+
+                layout.addRow(
+                    self.count_label
+                )
 
             elif layout is not None:
-                layout.addWidget(self.count_label)
+
+                layout.addWidget(
+                    self.count_label
+                )
 
             else:
+
                 rect = table.geometry()
 
                 self.count_label.setGeometry(
-                    rect.x(), rect.y(), rect.width(), 25
+                    rect.x(),
+                    rect.y(),
+                    rect.width(),
+                    25
                 )
 
                 table.setGeometry(
@@ -308,15 +373,27 @@ class HealthFacilityFindeR:
                 )
 
         self.count_label.setStyleSheet(
-            "color: green; font-size: 14px; font-weight: bold;"
+            "color: green;"
+            "font-size: 14px;"
+            "font-weight: bold;"
         )
 
-        self.count_label.setText("Facilities found: 0")
+        self.count_label.setText(
+            "Facilities found: 0"
+        )
+
         self.count_label.show()
+
 
     def start_pick(self):
 
-        self.previous_tool = self.canvas.mapTool()
+        if self.canvas.mapTool() != self.tool:
+
+            self.previous_tool = (
+                self.canvas.mapTool()
+            )
+
+        self.force_new_origin = True
 
         self.canvas.setMapTool(self.tool)
 
@@ -328,61 +405,130 @@ class HealthFacilityFindeR:
         )
 
 
-    # =========================================
-    # CAPTURE MAP COORDINATES
-    # =========================================
-
     def on_map_click(self, point, button):
 
         if button != Qt.LeftButton:
             return
 
-        src = (
-            self.canvas
-            .mapSettings()
+        if (
+            self.origin is not None
+            and self.rows
+            and not self.force_new_origin
+        ):
+
+            nearest_row = self.find_clicked_facility(
+                point
+            )
+
+            if nearest_row is not None:
+
+                self.dlg.tblResults.selectRow(
+                    nearest_row
+                )
+
+                self.on_facility_clicked(
+                    nearest_row,
+                    0
+                )
+
+                return
+
+        canvas_crs = (
+            self.canvas.mapSettings()
             .destinationCrs()
         )
 
-        dst = QgsCoordinateReferenceSystem(
-            "EPSG:4326"
+        geographic_crs = (
+            QgsCoordinateReferenceSystem(
+                "EPSG:4326"
+            )
         )
 
         transform = QgsCoordinateTransform(
-            src,
-            dst,
+            canvas_crs,
+            geographic_crs,
             QgsProject.instance()
         )
 
         p = transform.transform(point)
 
-        if (
-            self.previous_tool is not None
-            and self.previous_tool != self.tool
-        ):
-
-            self.canvas.setMapTool(
-                self.previous_tool
-            )
-
-        else:
-
-            self.canvas.unsetMapTool(self.tool)
+        self.force_new_origin = False
 
         self.dlg.show()
         self.dlg.raise_()
 
-        self.search(p.x(), p.y())
+        self.search(
+            p.x(),
+            p.y()
+        )
+
+        self.canvas.setMapTool(self.tool)
 
 
-    # =========================================
-    # SEARCH ALL FACILITIES WITHIN DISTANCE
-    # =========================================
+    def find_clicked_facility(self, point):
+
+        if not self.rows:
+            return None
+
+        source_crs = QgsCoordinateReferenceSystem(
+            "EPSG:4326"
+        )
+
+        canvas_crs = (
+            self.canvas.mapSettings()
+            .destinationCrs()
+        )
+
+        transform = QgsCoordinateTransform(
+            source_crs,
+            canvas_crs,
+            QgsProject.instance()
+        )
+
+        tolerance = (
+            self.canvas.mapUnitsPerPixel() * 15
+        )
+
+        nearest_row = None
+
+        nearest_distance = float("inf")
+
+        for row_index, row in enumerate(self.rows):
+
+            fid, name, ftype, dist, lng, lat = row
+
+            facility_point = QgsPointXY(
+                float(lng),
+                float(lat)
+            )
+
+            map_point = transform.transform(
+                facility_point
+            )
+
+            distance = (
+                (map_point.x() - point.x()) ** 2
+                +
+                (map_point.y() - point.y()) ** 2
+            ) ** 0.5
+
+            if distance < nearest_distance:
+
+                nearest_distance = distance
+
+                nearest_row = row_index
+
+        if nearest_distance <= tolerance:
+
+            return nearest_row
+
+        return None
+
 
     def search(self, lng, lat):
 
         self.cancel_route()
 
-        # Remove previous search results
         for key in (
             "route",
             "destination",
@@ -392,8 +538,10 @@ class HealthFacilityFindeR:
 
             self.remove_output(key)
 
-        # Save the original selected location
-        self.origin = QgsPointXY(lng, lat)
+        self.origin = QgsPointXY(
+            lng,
+            lat
+        )
 
         self.rows = []
 
@@ -401,9 +549,14 @@ class HealthFacilityFindeR:
 
         table.setRowCount(0)
 
-        self.count_label.setText("0")
+        if self.count_label is None:
 
-        # Display starting location
+            self.setup_results_count()
+
+        self.count_label.setText(
+            "Facilities found: 0"
+        )
+
         self.add_marker(
             "origin",
             "Selected Starting Location",
@@ -415,8 +568,6 @@ class HealthFacilityFindeR:
 
         max_m = max_km * 1000
 
-        # No LIMIT.
-        # Retrieve all facilities within distance.
         sql = """
             SELECT
                 facility_id AS id,
@@ -482,8 +633,9 @@ class HealthFacilityFindeR:
 
             return
 
-        # Populate results table
-        table.setRowCount(len(self.rows))
+        table.setRowCount(
+            len(self.rows)
+        )
 
         for i, row in enumerate(self.rows):
 
@@ -500,7 +652,9 @@ class HealthFacilityFindeR:
             table.setItem(
                 i,
                 1,
-                QTableWidgetItem(str(ftype))
+                QTableWidgetItem(
+                    str(ftype)
+                )
             )
 
             table.setItem(
@@ -513,21 +667,26 @@ class HealthFacilityFindeR:
 
         table.resizeColumnsToContents()
 
-        # Automatically display number found
         count = len(self.rows)
 
-        self.count_label.setText(str(count))
+        self.count_label.setText(
+            f"Facilities found: {count}"
+        )
 
-        # Display results on map
         self.add_result_layer()
 
-        # Keep starting location above results
         self.add_marker(
             "origin",
             "Selected Starting Location",
             self.origin,
             "#198754"
         )
+
+        if count > 0:
+
+            self.zoom_to_points([
+                self.origin
+            ])
 
         if count == 0:
 
@@ -545,10 +704,12 @@ class HealthFacilityFindeR:
                 f"within {max_km:g} km."
             )
 
+            self.iface.messageBar().pushInfo(
+                "Health Facility Finder",
+                "Click a facility on the map or "
+                "in the results table to view its route."
+            )
 
-    # =========================================
-    # REMOVE PREVIOUS OUTPUT LAYER
-    # =========================================
 
     def remove_output(self, key):
 
@@ -563,25 +724,74 @@ class HealthFacilityFindeR:
 
             if project.mapLayer(layer_id):
 
-                project.removeMapLayer(layer_id)
+                project.removeMapLayer(
+                    layer_id
+                )
 
-
-    # =========================================
-    # REGISTER OUTPUT LAYER
-    # =========================================
 
     def register_output(self, key, layer):
 
         self.remove_output(key)
 
-        QgsProject.instance().addMapLayer(layer)
+        project = QgsProject.instance()
+
+        root = project.layerTreeRoot()
+
+        project.addMapLayer(
+            layer,
+            False
+        )
+
+        index = 0
+
+        if key == "route":
+
+            children = root.children()
+
+            for marker_key in (
+                "results",
+                "origin",
+                "destination"
+            ):
+
+                marker_id = self.layer_ids.get(
+                    marker_key
+                )
+
+                node = (
+                    root.findLayer(marker_id)
+                    if marker_id else None
+                )
+
+                if node is not None:
+
+                    node.setItemVisibilityChecked(
+                        True
+                    )
+
+                    while (
+                        node.parent() is not None
+                        and node.parent() != root
+                    ):
+
+                        node = node.parent()
+
+                    if node in children:
+
+                        index = max(
+                            index,
+                            children.index(node) + 1
+                        )
+
+        node = root.insertLayer(
+            index,
+            layer
+        )
+
+        node.setItemVisibilityChecked(True)
 
         self.layer_ids[key] = layer.id()
 
-
-    # =========================================
-    # DISPLAY FACILITIES ON MAP
-    # =========================================
 
     def add_result_layer(self):
 
@@ -680,10 +890,8 @@ class HealthFacilityFindeR:
             layer
         )
 
+        self.canvas.refresh()
 
-    # =========================================
-    # DISPLAY LOCATION MARKER
-    # =========================================
 
     def add_marker(
         self,
@@ -707,7 +915,9 @@ class HealthFacilityFindeR:
             QgsGeometry.fromPointXY(point)
         )
 
-        provider.addFeatures([feature])
+        provider.addFeatures([
+            feature
+        ])
 
         layer.updateExtents()
 
@@ -727,14 +937,13 @@ class HealthFacilityFindeR:
 
         layer.renderer().setSymbol(symbol)
 
-        self.register_output(key, layer)
+        self.register_output(
+            key,
+            layer
+        )
 
         self.canvas.refresh()
 
-
-    # =========================================
-    # WHEN USER CLICKS A FACILITY
-    # =========================================
 
     def on_facility_clicked(
         self,
@@ -748,11 +957,24 @@ class HealthFacilityFindeR:
         if row < 0 or row >= len(self.rows):
             return
 
-        # Cancel previous routing request
+        if self.canvas.mapTool() != self.tool:
+
+            self.previous_tool = (
+                self.canvas.mapTool()
+            )
+
+            self.canvas.setMapTool(
+                self.tool
+            )
+
+        self.force_new_origin = False
+
+        self.dlg.tblResults.selectRow(row)
+
         self.cancel_route()
 
-        # Remove previous route and destination
         self.remove_output("route")
+
         self.remove_output("destination")
 
         fid, name, ftype, dist, lng, lat = (
@@ -768,7 +990,6 @@ class HealthFacilityFindeR:
             float(lat)
         )
 
-        # Display selected facility in red
         self.add_marker(
             "destination",
             "Selected Facility - " + name,
@@ -776,13 +997,11 @@ class HealthFacilityFindeR:
             "#dc2626"
         )
 
-        # Zoom to starting point and facility
         self.zoom_to_points([
             self.origin,
             destination
         ])
 
-        # Save route request
         self.pending_route = (
             self.origin,
             destination,
@@ -794,13 +1013,8 @@ class HealthFacilityFindeR:
             "Calculating route to " + name
         )
 
-        # Request route after a short delay
         self.route_timer.start(1000)
 
-
-    # =========================================
-    # CANCEL PREVIOUS ROUTE
-    # =========================================
 
     def cancel_route(self):
 
@@ -818,10 +1032,6 @@ class HealthFacilityFindeR:
 
             reply.abort()
 
-
-    # =========================================
-    # REQUEST ROAD ROUTE USING OSRM
-    # =========================================
 
     def request_route(self):
 
@@ -865,9 +1075,13 @@ class HealthFacilityFindeR:
             "setTransferTimeout"
         ):
 
-            request.setTransferTimeout(15000)
+            request.setTransferTimeout(
+                15000
+            )
 
-        manager = QgsNetworkAccessManager.instance()
+        manager = (
+            QgsNetworkAccessManager.instance()
+        )
 
         reply = manager.get(request)
 
@@ -885,10 +1099,6 @@ class HealthFacilityFindeR:
         )
 
 
-    # =========================================
-    # PROCESS RETURNED ROAD ROUTE
-    # =========================================
-
     def route_finished(
         self,
         reply,
@@ -899,8 +1109,8 @@ class HealthFacilityFindeR:
 
         try:
 
-            # Ignore outdated route requests
             if reply is not self.route_reply:
+
                 return
 
             self.route_reply = None
@@ -967,7 +1177,6 @@ class HealthFacilityFindeR:
                 duration_minutes
             )
 
-            # Zoom to entire road route
             self.zoom_to_points(
                 [origin, destination] + points
             )
@@ -998,10 +1207,6 @@ class HealthFacilityFindeR:
 
             reply.deleteLater()
 
-
-    # =========================================
-    # DRAW ROAD ROUTE ON MAP
-    # =========================================
 
     def draw_route(
         self,
@@ -1054,7 +1259,9 @@ class HealthFacilityFindeR:
             points
         )
 
-        feature.setGeometry(geometry)
+        feature.setGeometry(
+            geometry
+        )
 
         feature.setAttributes([
 
@@ -1078,7 +1285,6 @@ class HealthFacilityFindeR:
 
         layer.updateExtents()
 
-        # Blue route line
         symbol = QgsLineSymbol.createSimple({
 
             "line_color": "#2563eb",
@@ -1100,42 +1306,42 @@ class HealthFacilityFindeR:
             layer
         )
 
-        # Move markers above route layer
-        root = QgsProject.instance().layerTreeRoot()
-
-        for key in ("origin", "destination"):
-
-            layer_id = self.layer_ids.get(key)
-
-            if layer_id:
-
-                node = root.findLayer(layer_id)
-
-                if node is not None:
-
-                    parent = node.parent()
-
-                    clone = node.clone()
-
-                    parent.removeChildNode(node)
-
-                    root.insertChildNode(0, clone)
-
         self.canvas.refresh()
 
-
-    # =========================================
-    # AUTOMATIC MAP ZOOM
-    # =========================================
 
     def zoom_to_points(self, points):
 
         if not points:
             return
 
-        xs = [point.x() for point in points]
+        all_points = list(points)
 
-        ys = [point.y() for point in points]
+        if self.origin is not None:
+
+            all_points.append(self.origin)
+
+        for row in self.rows:
+
+            fid, name, ftype, dist, lng, lat = row
+
+            facility_point = QgsPointXY(
+                float(lng),
+                float(lat)
+            )
+
+            all_points.append(
+                facility_point
+            )
+
+        xs = [
+            point.x()
+            for point in all_points
+        ]
+
+        ys = [
+            point.y()
+            for point in all_points
+        ]
 
         xmin = min(xs)
         xmax = max(xs)
@@ -1170,8 +1376,7 @@ class HealthFacilityFindeR:
         )
 
         destination_crs = (
-            self.canvas
-            .mapSettings()
+            self.canvas.mapSettings()
             .destinationCrs()
         )
 
@@ -1186,7 +1391,9 @@ class HealthFacilityFindeR:
         )
 
         transformed_extent = (
-            transform.transformBoundingBox(extent)
+            transform.transformBoundingBox(
+                extent
+            )
         )
 
         self.canvas.setExtent(
