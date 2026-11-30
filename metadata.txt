@@ -6,7 +6,7 @@
 name=Health Facility Finder
 qgisMinimumVersion=3.0
 description=A GIS plugin for managing health facilities, finding nearest hospitals and clinics, and performing spatial analysis using PostGIS
-version=1.0
+version=1.0.1
 author=THOKOZANI LWANDA GIS
 email=thokozanilwanda@gmail.com
 
